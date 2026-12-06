@@ -1,0 +1,1635 @@
+<!-- free signals: https://194-242-56-10.sslip.io/m/gh -->
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>QuantForge Terminal</title>
+  <meta name="description" content="Quant research terminal: backtests, options pricing, portfolio optimization, risk analytics, ML." />
+
+  <!-- Deployment override: when the static UI is served by Vercel and the
+       API lives on Render (or any other host), set this to the bare host
+       (no scheme, no path) of the API — e.g. `quantforge-api.onrender.com`.
+       Leave empty for same-origin deploys (local dev or Docker). The UI
+       falls back to `location.host` when empty. -->
+  <meta name="qf-api-host" content="quantforge-api.onrender.com" />
+
+  <!-- Privacy-first analytics via GoatCounter (no cookies, no PII, GDPR
+       OK). Sign up at https://www.goatcounter.com/signup, choose a code
+       like `quantforge`, then set this meta `content` to your code.
+       Leave empty to disable analytics entirely. The script tag below
+       reads this meta and only injects the GC counter when it's set, so
+       a fresh fork loads zero analytics by default. -->
+  <meta name="qf-goatcounter-code" content="quantforge" />
+  <script>
+    // Conditional GoatCounter loader — runs once at parse time. Skips
+    // entirely on file://, localhost, and 127.0.0.1 so dev hits don't
+    // pollute prod stats. Anything else (preview deploys, custom domains)
+    // counts normally. The user can override that gate by appending
+    // `?gc=1` to the URL.
+    (function () {
+      var meta = document.querySelector('meta[name="qf-goatcounter-code"]');
+      var code = (meta && meta.content || '').trim();
+      if (!code) return;
+      var loc = location.hostname || '';
+      var localish = loc === 'localhost' || loc === '127.0.0.1' || loc === '';
+      var optIn = location.search.indexOf('gc=1') !== -1;
+      if (localish && !optIn) return;
+      var s = document.createElement('script');
+      s.async = true;
+      s.dataset.goatcounter = 'https://' + code + '.goatcounter.com/count';
+      s.src = '//gc.zgo.at/count.js';
+      document.head.appendChild(s);
+    })();
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            bg:       '#07090F',
+            surface:  '#0E1117',
+            card:     '#12182B',
+            elev:     '#1C2130',
+            border:   '#2A3247',
+            text:     '#F0F2F6',
+            dim:      '#8B95AD',
+            cyan:     '#00D9FF',
+            green:    '#00D98F',
+            red:      '#FF4E6B',
+            amber:    '#FFB547',
+            purple:   '#B794F4',
+            pink:     '#F687B3',
+          },
+          fontFamily: {
+            sans:    ['Inter', 'system-ui', 'sans-serif'],
+            display: ['Space Grotesk', 'sans-serif'],
+            mono:    ['JetBrains Mono', 'Menlo', 'monospace'],
+          },
+          boxShadow: {
+            glow: '0 0 24px rgba(0, 217, 255, 0.18)',
+          }
+        }
+      }
+    }
+  </script>
+
+  <script src="https://cdn.jsdelivr.net/npm/apexcharts@3.52.0" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js" defer></script>
+
+  <style>
+    html, body {
+      background: #07090F;
+      color: #F0F2F6;
+      font-family: 'Inter', system-ui, sans-serif;
+      font-feature-settings: "cv02", "cv03", "cv11";
+      -webkit-font-smoothing: antialiased;
+    }
+    body::before {
+      content: '';
+      position: fixed; inset: 0; pointer-events: none; z-index: -1;
+      background:
+        radial-gradient(ellipse 80% 50% at 50% -10%, rgba(0, 217, 255, 0.10), transparent 60%),
+        radial-gradient(ellipse 60% 40% at 90% 10%, rgba(183, 148, 244, 0.06), transparent 60%);
+    }
+    .num { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+    .card {
+      background: linear-gradient(180deg, #141A2E 0%, #11172A 100%);
+      border: 1px solid #2A3247; border-radius: 14px;
+      transition: border-color .18s ease, transform .18s ease, box-shadow .18s ease;
+    }
+    .card:hover { border-color: rgba(0, 217, 255, 0.35); }
+    .card-hoverable:hover { transform: translateY(-1px); box-shadow: 0 10px 30px -12px rgba(0, 217, 255, .18); }
+    .pulse-dot { width:8px; height:8px; border-radius:50%; display:inline-block; animation: pulse 2s ease-in-out infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+    /* Fast attention-pulse fired on each new live event (drives the
+       sidebar counter dots). Halts cleanly after ~600 ms. */
+    .animate-ping-fast { animation: pingFast 600ms ease-out 1; box-shadow: 0 0 0 0 currentColor; }
+    @keyframes pingFast {
+      0%   { box-shadow: 0 0 0 0 rgba(0,217,143,0.6); transform: scale(1); }
+      80%  { box-shadow: 0 0 0 8px rgba(0,217,143,0);  transform: scale(1.6); }
+      100% { box-shadow: 0 0 0 0 rgba(0,217,143,0);   transform: scale(1); }
+    }
+
+    /* KPI card: color-coded left strip + sparkline bg */
+    .kpi {
+      position: relative; overflow: hidden;
+      background: linear-gradient(180deg, #141A2E 0%, #0F1525 100%);
+      border: 1px solid #2A3247; border-radius: 16px;
+      padding: 18px 20px 16px; transition: all .18s ease;
+    }
+    .kpi:hover { border-color: rgba(0, 217, 255, .45); transform: translateY(-2px); }
+    .kpi::before {
+      content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+      background: var(--accent, #00D9FF);
+    }
+    .kpi-label { font-size: 11px; letter-spacing: .14em; color: #8B95AD; text-transform: uppercase; font-weight: 600; }
+    .kpi-value { font-family: 'Space Grotesk', sans-serif; font-size: 34px; font-weight: 700;
+                 letter-spacing: -.02em; line-height: 1.05; margin-top: 8px; }
+    .kpi-delta { font-family: 'JetBrains Mono', monospace; font-size: 12px; margin-top: 6px; display:flex; align-items:center; gap:6px; }
+    .kpi-spark { position: absolute; right: 16px; bottom: 10px; width: 110px; height: 42px; opacity: .9; pointer-events: none; }
+
+    /* Subtle grid pattern for hero */
+    .gridbg {
+      background-image:
+        linear-gradient(rgba(0, 217, 255, .07) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 217, 255, .07) 1px, transparent 1px);
+      background-size: 36px 36px;
+      mask-image: radial-gradient(ellipse 70% 60% at 30% 20%, black 30%, transparent 80%);
+      -webkit-mask-image: radial-gradient(ellipse 70% 60% at 30% 20%, black 30%, transparent 80%);
+    }
+
+    /* Leaderboard + activity feed rows */
+    .row-hover { transition: background-color .1s ease; }
+    .row-hover:hover { background: rgba(0, 217, 255, .04); }
+
+    /* Stat pill for top bar */
+    .stat-pill { display: inline-flex; align-items: center; gap: 8px;
+                  padding: 5px 12px; background: rgba(18, 24, 43, .8);
+                  border: 1px solid #2A3247; border-radius: 99px;
+                  font-size: 12px; backdrop-filter: blur(8px); }
+
+    /* Jargon tooltip — hover the dotted-underlined term to see a plain-
+       English explanation. Built CSS-only so it works without JS state.
+       Term gets `qf-term`; the popup is a `qf-tip` span next to it. */
+    .qf-term {
+      border-bottom: 1px dashed #4A5878; cursor: help;
+      position: relative; display: inline;
+    }
+    .qf-term .qf-tip {
+      position: absolute; bottom: 100%; left: 0; margin-bottom: 6px;
+      background: #141A2E; color: #F0F2F6;
+      border: 1px solid #2A3247; border-radius: 8px;
+      padding: 8px 12px; font-size: 12px; line-height: 1.5;
+      width: max-content; max-width: 320px;
+      box-shadow: 0 8px 24px rgba(0,0,0,.5);
+      opacity: 0; transform: translateY(4px); pointer-events: none;
+      transition: opacity 150ms ease, transform 150ms ease;
+      z-index: 50; font-weight: 400;
+      white-space: normal;
+    }
+    .qf-term:hover .qf-tip,
+    .qf-term:focus-within .qf-tip { opacity: 1; transform: translateY(0); }
+
+    /* Command palette */
+    .cmdk-overlay { position: fixed; inset: 0; z-index: 100;
+                    background: rgba(7, 9, 15, .72); backdrop-filter: blur(8px); }
+    .cmdk-panel { position: absolute; top: 18%; left: 50%; transform: translateX(-50%);
+                   width: min(560px, 92vw); background: #141A2E;
+                   border: 1px solid #2A3247; border-radius: 14px;
+                   box-shadow: 0 20px 60px rgba(0,0,0,.5); overflow: hidden; }
+    .cmdk-item { padding: 10px 16px; display: flex; align-items: center; gap: 12px; cursor: pointer; }
+    .cmdk-item[data-active="true"] { background: rgba(0, 217, 255, .12); color: #00D9FF; }
+    .btn-primary {
+      background: linear-gradient(135deg, #00D9FF, #0099DD);
+      color: #07090F; font-weight: 600; border-radius: 10px;
+      padding: 8px 18px; transition: all .2s;
+    }
+    .btn-primary:hover { box-shadow: 0 0 20px rgba(0,217,255,.45); transform: translateY(-1px); }
+    .btn-primary:disabled { opacity:.5; cursor: not-allowed; transform: none; box-shadow: none; }
+    .btn-ghost {
+      background: #12182B; color: #F0F2F6; border: 1px solid #2A3247;
+      border-radius: 10px; padding: 8px 18px;
+    }
+    .btn-ghost:hover { border-color: #00D9FF; color: #00D9FF; }
+    .input { background:#0E1117; border:1px solid #2A3247; border-radius:8px; padding:8px 12px; color:#F0F2F6; }
+    .input:focus { outline:none; border-color:#00D9FF; box-shadow: 0 0 0 3px rgba(0,217,255,.15); }
+    .tab { padding: 10px 16px; color: #8B95AD; border-bottom: 2px solid transparent; cursor: pointer; font-weight: 500; }
+    .tab.active { color: #00D9FF; border-bottom-color: #00D9FF; }
+    .badge { font-family: 'JetBrains Mono', monospace; font-size: 10px; padding: 2px 7px; border-radius: 4px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; }
+    .nav-item { display:flex; align-items:center; gap:12px; padding:10px 14px; border-radius:10px; color:#8B95AD; cursor:pointer; font-weight:500; transition: all .15s; }
+    .nav-item:hover { background: rgba(0, 217, 255, 0.06); color:#F0F2F6; }
+    .nav-item.active { background: rgba(0, 217, 255, 0.12); color: #00D9FF; border-left: 2px solid #00D9FF; border-radius: 0 10px 10px 0; padding-left: 12px; }
+    .nav-item svg { width:18px; height:18px; flex:none; }
+    .skeleton { background: linear-gradient(90deg, #12182B 25%, #1C2130 50%, #12182B 75%); background-size: 200% 100%; animation: skel 1.4s ease-in-out infinite; border-radius: 6px; }
+    @keyframes skel { 0%{background-position:200% 0} 100%{background-position:-200% 0} }
+    details summary::-webkit-details-marker { display: none; }
+    [x-cloak] { display: none !important; }
+    .scroll-y { overflow-y: auto; }
+    .scroll-y::-webkit-scrollbar { width: 8px; }
+    .scroll-y::-webkit-scrollbar-thumb { background:#2A3247; border-radius: 4px; }
+  </style>
+</head>
+<body x-data="qf()" x-cloak class="min-h-screen">
+
+<div class="flex min-h-screen">
+
+  <!-- SIDEBAR -->
+  <aside class="w-[260px] bg-bg border-r border-border flex-none flex flex-col">
+    <div class="px-6 pt-6 pb-2">
+      <div class="font-display text-2xl font-bold" style="background:linear-gradient(90deg,#00D9FF,#00D98F);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">⚡ QuantForge</div>
+      <div class="text-[11px] uppercase tracking-widest text-dim mt-1">Quant Research Terminal</div>
+    </div>
+    <nav class="px-3 mt-4 space-y-0.5">
+      <template x-for="item in nav" :key="item.id">
+        <a class="nav-item" :class="active===item.id && 'active'" @click="active=item.id">
+          <span x-html="item.icon"></span>
+          <span x-text="item.label"></span>
+          <!-- Live counters for the two streaming pages. The pulse-dot
+               class flashes green for 600ms after each new event so the
+               sidebar literally pulses with activity. -->
+          <template x-if="item.id === 'alerts'">
+            <span class="ml-auto flex items-center gap-1.5">
+              <span class="pulse-dot bg-amber" :class="(Date.now() - alerts.lastTickAt) < 600 && 'animate-ping-fast'"></span>
+              <span class="text-[10px] num text-dim" x-text="alerts.totalReceived || ''"></span>
+            </span>
+          </template>
+          <template x-if="item.id === 'live'">
+            <span class="ml-auto flex items-center gap-1.5">
+              <span class="pulse-dot bg-green" :class="(Date.now() - live.lastTickAt) < 600 && 'animate-ping-fast'"></span>
+              <span class="text-[10px] num text-dim" x-text="live.totalReceived || ''"></span>
+            </span>
+          </template>
+          <template x-if="item.id !== 'alerts' && item.id !== 'live' && item.pulse">
+            <span class="ml-auto"><span class="pulse-dot bg-green"></span></span>
+          </template>
+        </a>
+      </template>
+    </nav>
+    <div class="mt-auto px-6 py-4 border-t border-border">
+      <div class="text-[11px] uppercase tracking-widest text-dim mb-2">API status</div>
+      <div class="flex items-center gap-2 text-[13px]">
+        <span class="pulse-dot" :class="apiStatus==='ok' ? 'bg-green' : apiStatus==='degraded' ? 'bg-amber' : 'bg-red'"></span>
+        <span x-text="apiStatus === 'ok' ? 'Connected' : apiStatus"></span>
+      </div>
+      <div class="text-[11px] text-dim mt-1 num">
+        <span x-text="apiVersion ? 'v'+apiVersion : '—'"></span>
+        <span x-show="apiUptime" class="ml-2" x-text="apiUptime ? '· up '+Math.floor(apiUptime/60)+'m' : ''"></span>
+      </div>
+      <!-- Streaming sub-status: alerts + live signals -->
+      <div class="mt-3 flex flex-wrap gap-3 text-[11px] text-dim">
+        <span class="flex items-center gap-1.5">
+          <span class="pulse-dot" :class="alerts.status==='connected' ? 'bg-amber' : 'bg-border'"></span>
+          <span>alerts <span class="num" x-text="alerts.totalReceived"></span></span>
+        </span>
+        <span class="flex items-center gap-1.5">
+          <span class="pulse-dot" :class="live.status==='connected' ? 'bg-green' : 'bg-border'"></span>
+          <span>signals <span class="num" x-text="live.totalReceived"></span></span>
+        </span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <main class="flex-1 px-8 py-6 scroll-y">
+
+    <!-- TOP BAR -->
+    <div class="flex items-center justify-between mb-6 gap-3 flex-wrap">
+      <div class="flex items-center gap-3 text-sm text-dim">
+        <span x-text="nav.find(n=>n.id===active)?.label || 'Overview'" class="font-medium text-text"></span>
+        <span class="text-border">/</span>
+        <span x-text="new Date().toLocaleString('en-US', {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'})"></span>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="stat-pill text-dim">
+          <span class="pulse-dot" :class="apiStatus==='ok' ? 'bg-green' : 'bg-red'"></span>
+          <span class="num text-text" x-text="apiStatus === 'ok' ? 'API healthy' : 'API ' + apiStatus"></span>
+        </span>
+        <span class="stat-pill text-dim" x-show="jobs.list.length">
+          <span class="pulse-dot bg-cyan"></span>
+          <span class="num text-text" x-text="jobs.list.length + ' jobs'"></span>
+        </span>
+        <span class="stat-pill text-dim" x-show="alerts.events.length">
+          <span class="pulse-dot bg-amber"></span>
+          <span class="num text-text" x-text="alerts.events.length + ' alerts'"></span>
+        </span>
+        <button class="stat-pill text-dim hover:text-cyan transition-colors" @click="cmdkOpen = true" title="Cmd/Ctrl+K">
+          <span class="num">⌘K</span>
+          <span>Quick nav</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- ================ OVERVIEW ================ -->
+    <section x-show="active==='overview'">
+
+      <!-- Hero: compact, with grid background -->
+      <div class="relative rounded-2xl overflow-hidden mb-6 p-8 card">
+        <div class="gridbg absolute inset-0 pointer-events-none"></div>
+        <div class="relative flex items-start justify-between gap-6 flex-wrap">
+          <div class="max-w-xl">
+            <div class="flex items-center gap-2 mb-3">
+              <span class="badge" style="background:rgba(0,217,255,.12);color:#00D9FF">LIVE</span>
+              <span class="text-xs text-dim num">API uptime: <span x-text="uptimeFmt"></span></span>
+            </div>
+            <h1 class="font-display text-4xl font-bold tracking-tight leading-tight"
+                style="background:linear-gradient(135deg,#F0F2F6 0%,#00D9FF 50%,#00D98F 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">
+              QuantForge Terminal
+            </h1>
+            <p class="text-text mt-3 text-[15px] leading-relaxed">
+              An end-to-end quantitative research platform. Price options, backtest trading strategies on real history, optimize portfolios, measure risk, train ML models — all in your browser, no signup. Each page below explains what it does in plain English.
+            </p>
+            <div class="flex gap-2 mt-4">
+              <button class="btn-primary text-sm" @click="active='backtest'">▶ Run a backtest</button>
+              <button class="btn-ghost text-sm" @click="active='ml'">✦ Train a model</button>
+              <a href="/docs" target="_blank" class="btn-ghost text-sm">📖 API docs</a>
+            </div>
+          </div>
+          <div class="text-right min-w-[180px]">
+            <div class="text-[11px] uppercase tracking-widest text-dim">Server load</div>
+            <div class="font-display text-3xl font-bold mt-1 num text-cyan" x-text="serverLoad.toFixed(0) + '%'"></div>
+            <div class="text-xs text-dim num mt-1">22 endpoints · v0.1.0</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bootstrap toast -->
+      <div x-show="keyBootstrapped" x-transition
+           class="card p-3 mb-4 text-cyan text-sm flex items-center gap-3"
+           style="border-color: rgba(0, 217, 255, 0.4); background: rgba(0, 217, 255, 0.05);">
+        <span class="pulse-dot bg-cyan"></span>
+        <span class="flex-1">Auto-configured with the server's dev API key. Persisted to <code class="num text-[11px]">localStorage.qf_api_key</code>.</span>
+        <button class="text-xs text-dim hover:text-cyan" @click="keyBootstrapped = false">dismiss</button>
+      </div>
+
+      <!-- Error banner -->
+      <div x-show="overviewError" x-transition
+           class="card p-4 mb-4 text-red"
+           style="border-color: rgba(255, 78, 107, 0.4); background: rgba(255, 78, 107, 0.08);">
+        <div class="font-semibold">⚠ Cannot load market data</div>
+        <div class="text-sm mt-1" x-text="overviewError"></div>
+        <div class="text-xs mt-2 text-dim">
+          Enter your key in the sidebar or
+          <button class="underline hover:text-cyan" @click="loadOverview()">retry</button>.
+        </div>
+      </div>
+
+      <!-- KPI cards with sparklines -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+        <template x-for="k in overviewKpis" :key="k.label">
+          <div class="kpi" :style="'--accent:' + (k.accent || '#00D9FF')">
+            <div class="kpi-label" x-text="k.label"></div>
+            <div class="kpi-value" :class="k.color" x-text="k.value"></div>
+            <div class="kpi-delta" :class="k.trendColor">
+              <span x-show="k.arrow" x-text="k.arrow"></span>
+              <span x-text="k.trend"></span>
+            </div>
+            <canvas class="kpi-spark" :id="'spark-' + k.key" width="220" height="84"></canvas>
+          </div>
+        </template>
+      </div>
+
+      <!-- Market chart -->
+      <div class="card p-5 mb-4">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <div class="text-[11px] uppercase tracking-widest text-dim">Market Snapshot</div>
+            <div class="text-lg font-display font-semibold mt-1">5-ETF normalized price · base 100 · 10Y</div>
+          </div>
+          <div class="flex gap-2 items-center">
+            <span class="text-[11px] text-dim">SPY · QQQ · IWM · TLT · GLD</span>
+            <button class="btn-ghost text-xs" @click="loadOverview()">⟳</button>
+          </div>
+        </div>
+        <div id="heroChart" class="h-[340px]"></div>
+      </div>
+
+      <!-- Leaderboard + Activity row -->
+      <div class="grid lg:grid-cols-3 gap-4 mb-4">
+        <!-- Leaderboard -->
+        <div class="lg:col-span-2 card p-5">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <div class="text-[11px] uppercase tracking-widest text-dim">Strategy Leaderboard</div>
+              <div class="text-lg font-display font-semibold mt-1">SPY · 2023 · ranked by Sharpe</div>
+            </div>
+            <button class="btn-ghost text-xs" @click="active='backtest'">Run your own →</button>
+          </div>
+          <div x-show="!leaderboard.length" class="text-center py-8 text-dim text-sm">
+            <button class="btn-primary text-xs" @click="loadLeaderboard()" :disabled="leaderboardLoading"
+                    x-text="leaderboardLoading ? 'Running 4 strategies in parallel…' : 'Generate leaderboard'"></button>
+          </div>
+          <table x-show="leaderboard.length" class="w-full text-sm" x-cloak>
+            <thead>
+              <tr class="text-[10px] uppercase tracking-widest text-dim border-b border-border">
+                <th class="text-left py-2 font-medium">#</th>
+                <th class="text-left py-2 font-medium">Strategy</th>
+                <th class="text-right py-2 font-medium">Return</th>
+                <th class="text-right py-2 font-medium">Sharpe</th>
+                <th class="text-right py-2 font-medium">Max DD</th>
+                <th class="text-right py-2 font-medium">Trades</th>
+              </tr>
+            </thead>
+            <tbody>
+              <template x-for="(r, i) in leaderboard" :key="r.strategy + i">
+                <tr class="row-hover border-b border-border/40">
+                  <td class="py-2 text-dim num" x-text="i + 1"></td>
+                  <td class="py-2">
+                    <span class="num" x-text="r.strategy"></span>
+                  </td>
+                  <td class="py-2 text-right num" :class="r.summary_stats.total_return >= 0 ? 'text-green' : 'text-red'" x-text="pct(r.summary_stats.total_return)"></td>
+                  <td class="py-2 text-right num" :class="r.summary_stats.sharpe >= 0 ? 'text-cyan' : 'text-red'" x-text="fmt(r.summary_stats.sharpe, 2)"></td>
+                  <td class="py-2 text-right num text-red" x-text="pct(r.summary_stats.max_drawdown)"></td>
+                  <td class="py-2 text-right num text-dim" x-text="r.n_trades"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Activity feed -->
+        <div class="card p-5">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <div class="text-[11px] uppercase tracking-widest text-dim">Recent Activity</div>
+              <div class="text-lg font-display font-semibold mt-1">Audit stream</div>
+            </div>
+            <button class="btn-ghost text-xs" @click="refreshActivity()">⟳</button>
+          </div>
+          <div x-show="!activity.length" class="text-center py-8 text-dim text-xs">
+            Nothing yet. API calls will show here.
+          </div>
+          <ul class="space-y-2">
+            <template x-for="a in activity.slice(0, 8)" :key="a.ts + a.path">
+              <li class="flex items-start gap-3 text-[12px]">
+                <span class="pulse-dot mt-[6px]"
+                      :class="a.status < 300 ? 'bg-green' : a.status < 500 ? 'bg-amber' : 'bg-red'"></span>
+                <div class="flex-1 min-w-0">
+                  <div class="flex items-center gap-2">
+                    <span class="num text-[10px] text-dim" x-text="a.method"></span>
+                    <span class="num truncate" x-text="a.path"></span>
+                  </div>
+                  <div class="text-[10px] text-dim num mt-0.5">
+                    <span x-text="new Date(a.ts * 1000).toLocaleTimeString()"></span>
+                    · <span x-text="a.latency_ms.toFixed(1) + 'ms'"></span>
+                    · <span :class="a.status < 300 ? 'text-green' : 'text-red'" x-text="a.status"></span>
+                  </div>
+                </div>
+              </li>
+            </template>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Quick-action module tiles -->
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <template x-for="m in modules" :key="m.name">
+          <button class="card card-hoverable p-4 text-left" @click="active = m.goto">
+            <div class="flex items-center justify-between">
+              <div class="text-[11px] uppercase tracking-widest font-semibold" :class="m.color" x-text="m.name"></div>
+              <span class="text-dim group-hover:text-cyan">→</span>
+            </div>
+            <div class="text-dim text-[13px] mt-2 leading-relaxed" x-text="m.desc"></div>
+          </button>
+        </template>
+      </div>
+    </section>
+
+    <!-- ================ OPTIONS ================ -->
+    <section x-show="active==='options'">
+      <h1 class="font-display text-4xl font-bold">Options Lab</h1>
+      <p class="text-text mt-3 text-[15px] leading-relaxed max-w-2xl">Options are contracts that give you the right to buy or sell a stock at a fixed price in the future. Type a stock + strike + expiry below to see the option's price calculated three different ways, and watch how it moves when the stock or volatility changes.</p>
+      <p class="text-dim mt-2 text-sm">Price <span class="qf-term">vanilla<span class="qf-tip">A standard call/put option — pays off based on the underlying stock at expiry.</span></span> + <span class="qf-term">American<span class="qf-tip">Like vanilla but the holder can exercise any time before expiry, not just at expiry.</span></span> + <span class="qf-term">exotics<span class="qf-tip">Path-dependent options (Asian = average price, lookback = best price seen, barrier = activates if a price level is hit). Priced via Monte Carlo here.</span></span> side-by-side with live <span class="qf-term">Greeks<span class="qf-tip">Sensitivities of the option price: <b>Delta</b> = move per $1 in stock, <b>Gamma</b> = how Delta itself moves, <b>Vega</b> = move per 1% volatility, <b>Theta</b> = decay per day, <b>Rho</b> = move per 1% interest rate.</span></span>.</p>
+
+      <div class="grid grid-cols-2 md:grid-cols-6 gap-3 mt-6">
+        <div><div class="text-[11px] uppercase text-dim mb-1">Spot</div><input type="number" class="input w-full num" x-model.number="opt.S"></div>
+        <div><div class="text-[11px] uppercase text-dim mb-1">Strike</div><input type="number" class="input w-full num" x-model.number="opt.K"></div>
+        <div><div class="text-[11px] uppercase text-dim mb-1">T (years)</div><input type="number" step="0.05" class="input w-full num" x-model.number="opt.T"></div>
+        <div><div class="text-[11px] uppercase text-dim mb-1">r</div><input type="number" step="0.005" class="input w-full num" x-model.number="opt.r"></div>
+        <div><div class="text-[11px] uppercase text-dim mb-1">σ</div><input type="number" step="0.01" class="input w-full num" x-model.number="opt.sigma"></div>
+        <div>
+          <div class="text-[11px] uppercase text-dim mb-1">Type</div>
+          <select class="input w-full" x-model="opt.option">
+            <option value="call">call</option><option value="put">put</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="mt-4 flex items-center gap-3">
+        <button class="btn-primary" @click="priceOption()" :disabled="opt.loading" x-text="opt.loading ? 'Pricing…' : '▶ Price option'"></button>
+        <span class="text-xs text-dim" x-text="opt.elapsed ? opt.elapsed+' ms' : ''"></span>
+      </div>
+
+      <div x-show="opt.result" class="mt-6">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">Black-Scholes</div><div class="font-display text-2xl num mt-1 text-cyan" x-text="'$'+fmt(opt.result?.black_scholes,4)"></div></div>
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">CRR European</div><div class="font-display text-2xl num mt-1" x-text="'$'+fmt(opt.result?.crr_european,4)"></div></div>
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">CRR American</div><div class="font-display text-2xl num mt-1" x-text="'$'+fmt(opt.result?.crr_american,4)"></div></div>
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">Monte Carlo</div><div class="font-display text-2xl num mt-1 text-green" x-text="'$'+fmt(opt.result?.monte_carlo,4)"></div><div class="text-xs text-dim num mt-1" x-text="'±'+fmt(opt.result?.monte_carlo_stderr,4)"></div></div>
+        </div>
+        <div class="grid grid-cols-5 gap-3 mt-4">
+          <template x-for="g in ['delta','gamma','vega','theta','rho']" :key="g">
+            <div class="card p-4">
+              <div class="text-[11px] uppercase text-dim" x-text="g.toUpperCase()"></div>
+              <div class="font-display text-2xl num mt-1" :class="opt.result?.greeks?.[g] >= 0 ? 'text-green' : 'text-red'" x-text="fmt(opt.result?.greeks?.[g],4)"></div>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <div x-show="opt.error" class="card p-4 mt-4 border-red text-red" x-text="opt.error"></div>
+    </section>
+
+    <!-- ================ BACKTEST ================ -->
+    <section x-show="active==='backtest'">
+      <h1 class="font-display text-4xl font-bold">Strategy Backtest</h1>
+      <p class="text-text mt-3 text-[15px] leading-relaxed max-w-2xl">Pick a trading idea, a stock or ETF, and a date range. The engine replays history day-by-day and tells you whether the idea would have made money — and how badly it would have hurt during the worst stretches.</p>
+      <p class="text-dim mt-2 text-sm">Plug any of 11 strategies into real ETF data and compare against <span class="qf-term">buy-and-hold<span class="qf-tip">Just buy on day one and never trade. The simplest baseline; most strategies should beat it after fees, or they're not worth the complexity.</span></span>. Watch out for <span class="qf-term">drawdown<span class="qf-tip">The peak-to-trough loss during a bad period. A 20% max drawdown means at the worst point, the strategy was 20% below its all-time high.</span></span> and the <span class="qf-term">Sharpe ratio<span class="qf-tip">Return earned per unit of risk. Sharpe &gt; 1 is decent, &gt; 2 is great, &gt; 3 is too good to be true (probably overfitting).</span></span>.</p>
+
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-6">
+        <div>
+          <div class="text-[11px] uppercase text-dim mb-1">Strategy</div>
+          <select class="input w-full" x-model="bt.strategy">
+            <template x-for="s in strategies" :key="s.id">
+              <option :value="s.id" x-text="s.label"></option>
+            </template>
+          </select>
+        </div>
+        <div>
+          <div class="text-[11px] uppercase text-dim mb-1">Rebalance</div>
+          <select class="input w-full" x-model="bt.rebalance">
+            <option value="monthly">monthly</option><option value="weekly">weekly</option><option value="bar">every bar</option>
+          </select>
+        </div>
+        <div><div class="text-[11px] uppercase text-dim mb-1">Capital</div><input type="number" class="input w-full num" x-model.number="bt.capital"></div>
+        <div><div class="text-[11px] uppercase text-dim mb-1">Sizing fraction</div><input type="number" step="0.05" class="input w-full num" x-model.number="bt.sizing"></div>
+      </div>
+
+      <div class="mt-3">
+        <div class="text-[11px] uppercase text-dim mb-1">Tickers (comma-separated)</div>
+        <input class="input w-full num" x-model="bt.tickers_raw">
+      </div>
+
+      <div class="mt-4 flex items-center gap-3">
+        <button class="btn-primary" @click="runBacktest()" :disabled="bt.loading" x-text="bt.loading ? 'Running…' : '▶ Run backtest'"></button>
+        <span class="text-xs text-dim" x-text="bt.elapsed ? bt.elapsed+' ms' : ''"></span>
+      </div>
+
+      <div x-show="bt.result" class="mt-6">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">Total Return</div><div class="font-display text-2xl num mt-1" :class="bt.result?.summary_stats?.total_return >= 0 ? 'text-green' : 'text-red'" x-text="pct(bt.result?.summary_stats?.total_return)"></div></div>
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">Sharpe</div><div class="font-display text-2xl num mt-1 text-cyan" x-text="fmt(bt.result?.summary_stats?.sharpe, 2)"></div></div>
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">Max DD</div><div class="font-display text-2xl num mt-1 text-red" x-text="pct(bt.result?.summary_stats?.max_drawdown)"></div></div>
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">Trades</div><div class="font-display text-2xl num mt-1" x-text="(bt.result?.n_trades || 0).toLocaleString()"></div></div>
+        </div>
+
+        <div class="card p-5 mt-4">
+          <div class="text-[11px] uppercase tracking-widest text-dim mb-3">Equity curve</div>
+          <div id="btChart" class="h-[360px]"></div>
+        </div>
+
+        <details class="mt-4">
+          <summary class="text-sm text-dim cursor-pointer hover:text-cyan">Full metrics ▾</summary>
+          <div class="mt-2 grid grid-cols-2 md:grid-cols-4 gap-2 text-sm">
+            <template x-for="[k,v] in Object.entries(bt.result?.summary_stats || {})" :key="k">
+              <div class="card p-3 flex justify-between">
+                <span class="text-dim" x-text="k"></span>
+                <span class="num" x-text="typeof v === 'number' ? (k.includes('ratio') || k==='sharpe' || k==='sortino' || k==='calmar' || k==='skew' || k==='kurt' ? fmt(v,3) : pct(v)) : v"></span>
+              </div>
+            </template>
+          </div>
+        </details>
+      </div>
+
+      <div x-show="bt.error" class="card p-4 mt-4 border-red text-red" x-text="bt.error"></div>
+    </section>
+
+    <!-- ================ PORTFOLIO ================ -->
+    <section x-show="active==='portfolio'">
+      <h1 class="font-display text-4xl font-bold">Portfolio Optimizer</h1>
+      <p class="text-text mt-3 text-[15px] leading-relaxed max-w-2xl">Given a basket of stocks, what percentage of your money should go into each one? Four academic methods give four different answers — try them side-by-side on real ETF returns and see how the recommendations diverge.</p>
+      <p class="text-dim mt-2 text-sm">Decide what % of money goes into each stock. <span class="qf-term">Max-Sharpe<span class="qf-tip">Pick weights that maximize return-per-unit-of-risk. Classical Markowitz mean-variance optimization.</span></span>, <span class="qf-term">Min-Variance<span class="qf-tip">Pick weights that minimize portfolio volatility, ignoring expected returns. Tends to over-allocate to low-vol assets like bonds.</span></span>, <span class="qf-term">ERC<span class="qf-tip">Equal Risk Contribution. Each asset contributes the same amount of risk to the portfolio total. Robust to bad return forecasts.</span></span>, and <span class="qf-term">HRP<span class="qf-tip">Hierarchical Risk Parity. Clusters correlated assets into a tree, then allocates risk down the tree. No matrix inversion → no instability.</span></span> on real returns.</p>
+
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-6">
+        <div>
+          <div class="text-[11px] uppercase text-dim mb-1">Objective</div>
+          <select class="input w-full" x-model="pf.objective">
+            <option value="max_sharpe">Max Sharpe</option>
+            <option value="min_variance">Min Variance</option>
+            <option value="erc">Equal Risk Contribution</option>
+            <option value="hrp">Hierarchical Risk Parity</option>
+          </select>
+        </div>
+        <div><div class="text-[11px] uppercase text-dim mb-1">Start</div><input class="input w-full num" x-model="pf.start"></div>
+        <div><div class="text-[11px] uppercase text-dim mb-1">End</div><input class="input w-full num" x-model="pf.end"></div>
+        <div><div class="text-[11px] uppercase text-dim mb-1">Risk-free (r)</div><input type="number" step="0.005" class="input w-full num" x-model.number="pf.rf"></div>
+      </div>
+
+      <div class="mt-3">
+        <div class="text-[11px] uppercase text-dim mb-1">Tickers</div>
+        <input class="input w-full num" x-model="pf.tickers_raw">
+      </div>
+
+      <div class="mt-4">
+        <button class="btn-primary" @click="runOptimize()" :disabled="pf.loading" x-text="pf.loading ? 'Optimizing…' : '▶ Run optimization'"></button>
+      </div>
+
+      <div x-show="pf.result" class="mt-6">
+        <div class="grid grid-cols-3 gap-3">
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">Expected return</div><div class="font-display text-2xl num mt-1 text-green" x-text="pct(pf.result?.expected_return)"></div></div>
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">Expected vol</div><div class="font-display text-2xl num mt-1" x-text="pct(pf.result?.expected_vol)"></div></div>
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">Sharpe</div><div class="font-display text-2xl num mt-1 text-cyan" x-text="fmt(pf.result?.expected_sharpe, 2)"></div></div>
+        </div>
+        <div class="card p-5 mt-4">
+          <div class="text-[11px] uppercase tracking-widest text-dim mb-3">Weights</div>
+          <div id="pfChart" class="h-[320px]"></div>
+        </div>
+      </div>
+      <div x-show="pf.error" class="card p-4 mt-4 border-red text-red" x-text="pf.error"></div>
+    </section>
+
+    <!-- ================ RISK ================ -->
+    <section x-show="active==='risk'">
+      <h1 class="font-display text-4xl font-bold">Risk Analysis</h1>
+      <p class="text-text mt-3 text-[15px] leading-relaxed max-w-2xl">How much could you lose on a really bad day? This computes "Value-at-Risk" four different ways on real returns. The methods disagree, and that disagreement is the point — there's no single right answer to "how bad can it get?", and pretending there is gets people into trouble.</p>
+      <p class="text-dim mt-2 text-sm"><span class="qf-term">VaR<span class="qf-tip">Value at Risk. The loss you'd <i>not</i> exceed on (say) 95% of days — so a 95% 1-day VaR of 2% means: on a typical day you'll lose at most 2%. The other 5% of days can be much worse.</span></span> / <span class="qf-term">CVaR<span class="qf-tip">Conditional Value at Risk (a.k.a. Expected Shortfall). The average loss <i>on the bad days</i> — i.e. given you exceeded VaR, how bad was it? Tail-aware where VaR isn't.</span></span> across 4 methods, with histogram.</p>
+
+      <div class="grid grid-cols-3 gap-3 mt-6">
+        <div>
+          <div class="text-[11px] uppercase text-dim mb-1">Source</div>
+          <select class="input w-full" x-model="risk.source">
+            <option value="SPY">SPY</option><option value="QQQ">QQQ</option>
+            <option value="IWM">IWM</option><option value="TLT">TLT</option><option value="GLD">GLD</option>
+            <option value="synthetic">Synthetic GBM</option>
+          </select>
+        </div>
+        <div><div class="text-[11px] uppercase text-dim mb-1">Confidence</div><input type="number" step="0.01" class="input w-full num" x-model.number="risk.conf"></div>
+        <div>
+          <div class="text-[11px] uppercase text-dim mb-1">Method</div>
+          <select class="input w-full" x-model="risk.method">
+            <option value="historical">historical</option>
+            <option value="parametric">parametric</option>
+            <option value="cornish_fisher">cornish-fisher</option>
+            <option value="monte_carlo">monte carlo</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="mt-4"><button class="btn-primary" @click="runVar()" :disabled="risk.loading" x-text="risk.loading ? 'Computing…' : '▶ Compute VaR'"></button></div>
+
+      <div x-show="risk.result" class="mt-6">
+        <div class="grid grid-cols-2 gap-3">
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">VaR</div><div class="font-display text-3xl num mt-1 text-red" x-text="pct(risk.result?.var)"></div><div class="text-xs text-dim mt-1" x-text="risk.result?.method"></div></div>
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">CVaR (Expected Shortfall)</div><div class="font-display text-3xl num mt-1 text-red" x-text="pct(risk.result?.cvar)"></div><div class="text-xs text-dim mt-1 num" x-text="(risk.result?.n_observations||0)+' obs'"></div></div>
+        </div>
+        <div class="card p-5 mt-4">
+          <div class="text-[11px] uppercase tracking-widest text-dim mb-3">Return distribution</div>
+          <div id="riskHist" class="h-[280px]"></div>
+        </div>
+      </div>
+      <div x-show="risk.error" class="card p-4 mt-4 border-red text-red" x-text="risk.error"></div>
+    </section>
+
+    <!-- ================ ML ================ -->
+    <section x-show="active==='ml'">
+      <h1 class="font-display text-4xl font-bold">ML Training</h1>
+      <p class="text-text mt-3 text-[15px] leading-relaxed max-w-2xl">Train a machine-learning model on real SPY price history and watch it learn — and watch it overfit (memorize noise instead of signal) when given too much freedom. The split is chronological so the model can never peek at the future.</p>
+      <p class="text-dim mt-2 text-sm">Real SPY → 20+ <span class="qf-term">features<span class="qf-tip">Numerical inputs computed from the raw price (RSI, moving averages, Bollinger position, volatility, etc.). The model sees only these, never the raw price directly.</span></span> → <span class="qf-term">time-ordered train/val/test<span class="qf-tip">In finance you can't shuffle data — that would let the model peek at the future. The data is split chronologically: train on 2010-2018, validate on 2019-2021, test on 2022-2024.</span></span>. Honest <span class="qf-term">overfitting<span class="qf-tip">When a model memorises noise in the training data instead of the signal. Train accuracy goes up while validation accuracy goes down. We show both so you can see it happen live.</span></span> visible.</p>
+
+      <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mt-6">
+        <div><div class="text-[11px] uppercase text-dim mb-1">Ticker</div><input class="input w-full num" x-model="ml.ticker"></div>
+        <div><div class="text-[11px] uppercase text-dim mb-1">Start</div><input class="input w-full num" x-model="ml.start"></div>
+        <div><div class="text-[11px] uppercase text-dim mb-1">End</div><input class="input w-full num" x-model="ml.end"></div>
+        <div><div class="text-[11px] uppercase text-dim mb-1">n_estimators</div><input type="number" class="input w-full num" x-model.number="ml.n_estimators"></div>
+        <div><div class="text-[11px] uppercase text-dim mb-1">max_depth</div><input type="number" class="input w-full num" x-model.number="ml.max_depth"></div>
+      </div>
+
+      <div class="mt-4"><button class="btn-primary" @click="trainMl()" :disabled="ml.loading" x-text="ml.loading ? 'Training on real data (~15s)…' : '✦ Train real model'"></button></div>
+
+      <div x-show="ml.result" class="mt-6">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">Train acc</div><div class="font-display text-2xl num mt-1 text-green" x-text="fmt(ml.result?.train_acc, 4)"></div></div>
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">Val acc</div><div class="font-display text-2xl num mt-1 text-green" x-text="fmt(ml.result?.val_acc, 4)"></div></div>
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">Test acc</div><div class="font-display text-2xl num mt-1" :class="ml.result?.test_acc > ml.result?.baseline_acc ? 'text-cyan' : 'text-amber'" x-text="fmt(ml.result?.test_acc, 4)"></div><div class="text-xs num mt-1" :class="(ml.result?.test_acc - ml.result?.baseline_acc) > 0 ? 'text-green' : 'text-red'" x-text="'Δ vs baseline: '+fmt(ml.result?.test_acc - ml.result?.baseline_acc, 4)"></div></div>
+          <div class="card p-4"><div class="text-[11px] uppercase text-dim">Test AUC</div><div class="font-display text-2xl num mt-1 text-purple" x-text="fmt(ml.result?.test_auc, 4)"></div><div class="text-xs text-dim mt-1">0.5 = random</div></div>
+        </div>
+        <div class="card p-5 mt-4">
+          <div class="text-[11px] uppercase tracking-widest text-dim mb-3">Top feature importances</div>
+          <div id="mlChart" class="h-[420px]"></div>
+        </div>
+      </div>
+      <div x-show="ml.error" class="card p-4 mt-4 border-red text-red" x-text="ml.error"></div>
+    </section>
+
+    <!-- ================ JOBS ================ -->
+    <section x-show="active==='jobs'">
+      <h1 class="font-display text-4xl font-bold">Async Jobs</h1>
+      <p class="text-text mt-3 text-[15px] leading-relaxed max-w-2xl">Long-running backtests and ML training don't block the page. Submit a job, get a poll URL, watch progress stream over WebSocket — same pattern any production research platform uses.</p>
+      <p class="text-dim mt-2 text-sm">Job manager backed by an in-process thread pool with a per-owner cap, optional Redis persistence, and 1-hour GC for completed jobs.</p>
+
+      <div class="flex items-center gap-3 mt-6">
+        <button class="btn-primary" @click="submitJobBacktest()" :disabled="jobs.submitting" x-text="jobs.submitting ? 'Submitting…' : '▶ Enqueue backtest (Dual Momentum · 5 ETFs · 10y)'"></button>
+        <button class="btn-ghost" @click="refreshJobs()">⟳ Refresh list</button>
+      </div>
+
+      <div class="mt-6 space-y-2">
+        <template x-for="j in jobs.list" :key="j.id">
+          <div class="card p-4 flex items-center gap-4">
+            <div class="pulse-dot" :class="j.status==='completed' ? 'bg-green' : j.status==='failed' ? 'bg-red' : j.status==='cancelled' ? 'bg-amber' : 'bg-cyan'"></div>
+            <div class="flex-1">
+              <div class="flex items-center gap-3">
+                <span class="font-mono text-sm" x-text="j.id"></span>
+                <span class="badge" :class="j.kind==='backtest' ? 'badge-mom' : 'badge-ml'" x-text="j.kind"></span>
+                <span class="text-sm text-dim" x-text="j.status"></span>
+              </div>
+              <div class="mt-2 bg-elev rounded-full h-2 overflow-hidden">
+                <div class="bg-cyan h-full transition-all" :style="'width:'+((j.progress||0)*100)+'%'"></div>
+              </div>
+            </div>
+            <div class="text-right">
+              <div class="text-xs text-dim num" x-text="j.created_at ? new Date(j.created_at*1000).toLocaleTimeString() : ''"></div>
+              <button class="text-xs text-red mt-1" x-show="j.status==='queued' || j.status==='running'" @click="cancelJob(j.id)">cancel</button>
+            </div>
+          </div>
+        </template>
+        <div x-show="!jobs.list.length" class="card p-8 text-center text-dim">No jobs yet. Click "Enqueue backtest" to submit one.</div>
+      </div>
+    </section>
+
+    <!-- ================ ALERTS ================ -->
+    <section x-show="active==='alerts'">
+      <h1 class="font-display text-4xl font-bold">Alerts</h1>
+      <p class="text-text mt-3 text-[15px] leading-relaxed max-w-2xl">Set threshold rules — "alert me when drawdown exceeds 5%" — and watch them fire in real time. In demo mode, a server-side broadcaster fires plausible synthetic alerts every ~15 seconds so the feed is never empty.</p>
+      <p class="text-dim mt-2 text-sm">Live feed of rule-engine events streamed via WebSocket. Topic <code class="num">alerts</code>; severity = info / warning / critical.</p>
+
+      <div class="flex items-center gap-3 mt-6">
+        <span class="pill pill-cyan"><span class="pulse-dot"></span><span x-text="alerts.status"></span></span>
+        <button class="btn-ghost" @click="connectAlerts()">⟳ Reconnect</button>
+        <button class="btn-ghost" @click="alerts.events = []">Clear</button>
+        <button class="btn-primary" @click="demoAlert()">✦ Fire demo alert</button>
+      </div>
+
+      <div class="mt-6 space-y-2">
+        <template x-for="(evt, idx) in alerts.events" :key="idx">
+          <div class="card p-4">
+            <div class="flex items-center gap-3">
+              <span class="badge"
+                    :class="evt.data?.severity === 'critical' ? 'badge-mr'
+                       : evt.data?.severity === 'warning' ? 'badge-factor'
+                       : 'badge-mom'"
+                    x-text="evt.data?.severity || 'info'"></span>
+              <span class="font-semibold" x-text="evt.data?.title || evt.data?.event || 'event'"></span>
+              <span class="ml-auto text-xs text-dim num" x-text="new Date(evt.ts*1000).toLocaleTimeString()"></span>
+            </div>
+            <div class="text-sm text-dim mt-2" x-text="evt.data?.detail || JSON.stringify(evt.data)"></div>
+          </div>
+        </template>
+        <div x-show="!alerts.events.length" class="card p-8 text-center text-dim">
+          No events yet. Fire a demo alert or wait for a rule to trigger.
+        </div>
+      </div>
+    </section>
+
+    <!-- ================ LIVE SIGNALS ================ -->
+    <section x-show="active==='live'">
+      <h1 class="font-display text-4xl font-bold">Live Signals</h1>
+      <p class="text-text mt-3 text-[15px] leading-relaxed max-w-2xl">Strategy buy/sell signals streaming in live. Each card is a fresh signal — symbol, direction, the strategy that fired it, and a confidence score. The demo broadcaster fires synthetic signals every ~3 seconds so you can watch the dashboard pulse without running a real strategy.</p>
+      <p class="text-dim mt-2 text-sm">Strategy signal broadcasts over WebSocket <code class="num">/ws/events?topic=signals</code>.</p>
+
+      <div class="flex items-center gap-3 mt-6">
+        <span class="pill pill-green"><span class="pulse-dot"></span><span x-text="live.status"></span></span>
+        <button class="btn-ghost" @click="connectLive()">⟳ Reconnect</button>
+        <button class="btn-ghost" @click="live.events = []">Clear</button>
+        <button class="btn-primary" @click="demoSignal()">✦ Fire demo signal</button>
+      </div>
+
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-6">
+        <div class="card p-4"><div class="text-[11px] uppercase text-dim">Signals in last min</div><div class="font-display text-2xl num mt-1 text-cyan" x-text="live.count"></div></div>
+        <div class="card p-4"><div class="text-[11px] uppercase text-dim">Last symbol</div><div class="font-display text-2xl num mt-1 text-green" x-text="live.last?.symbol || '—'"></div></div>
+        <div class="card p-4"><div class="text-[11px] uppercase text-dim">Last direction</div><div class="font-display text-2xl num mt-1" :class="live.last?.direction > 0 ? 'text-green' : live.last?.direction < 0 ? 'text-red' : 'text-dim'" x-text="live.last ? (live.last.direction>0?'LONG':live.last.direction<0?'SHORT':'FLAT') : '—'"></div></div>
+        <div class="card p-4"><div class="text-[11px] uppercase text-dim">Strategy</div><div class="font-display text-lg mt-1 text-purple" x-text="live.last?.strategy || '—'"></div></div>
+      </div>
+
+      <div class="card p-4 mt-4 scroll-y" style="max-height:500px;">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="text-dim text-[11px] uppercase tracking-widest border-b border-border">
+              <th class="text-left py-2">Time</th>
+              <th class="text-left">Symbol</th>
+              <th class="text-left">Direction</th>
+              <th class="text-left">Strategy</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="(evt, idx) in live.events" :key="idx">
+              <tr class="border-b border-border hover:bg-elev">
+                <td class="py-2 text-dim num" x-text="new Date(evt.ts*1000).toLocaleTimeString()"></td>
+                <td class="num font-semibold" x-text="evt.data?.symbol"></td>
+                <td class="num" :class="evt.data?.direction > 0 ? 'text-green' : evt.data?.direction < 0 ? 'text-red' : 'text-dim'" x-text="evt.data?.direction > 0 ? '+1 LONG' : evt.data?.direction < 0 ? '-1 SHORT' : '0 FLAT'"></td>
+                <td class="text-dim" x-text="evt.data?.strategy"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+        <div x-show="!live.events.length" class="text-center text-dim p-8">
+          Waiting for signals. Press "Fire demo signal" or run a strategy via the backtest page.
+        </div>
+      </div>
+    </section>
+
+    <!-- ================ DOCS ================ -->
+    <section x-show="active==='docs'">
+      <h1 class="font-display text-4xl font-bold">API Reference</h1>
+      <p class="text-text mt-3 text-[15px] leading-relaxed max-w-2xl">Every function in this UI is also a public REST endpoint. Same options pricer, same backtest engine, same risk math — accessible from any language with HTTP. Below: a copy-pasteable curl example, a 12-endpoint highlights grid, and the full Swagger UI.</p>
+      <p class="text-dim mt-2 text-sm">22 REST endpoints + WebSocket. Auth via <code class="num text-cyan">X-API-Key</code> or JWT bearer.</p>
+
+      <!-- Quick start: base URL + a copy-pasteable curl. Beats burying
+           "where do I even start?" inside Swagger. -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6">
+        <div class="card p-5 md:col-span-1">
+          <div class="text-[11px] uppercase tracking-widest text-dim">Base URL</div>
+          <div class="num text-cyan break-all mt-1" x-text="apiBaseUrl()"></div>
+          <button class="btn-ghost text-[11px] mt-3" @click="copyToClipboard(apiBaseUrl())">⧉ Copy</button>
+          <div class="text-[11px] uppercase tracking-widest text-dim mt-5">Status</div>
+          <div class="flex items-center gap-2 text-[13px] mt-1">
+            <span class="pulse-dot" :class="apiStatus==='ok' ? 'bg-green' : 'bg-red'"></span>
+            <span x-text="apiStatus === 'ok' ? 'live · v'+(apiVersion||'?') : apiStatus"></span>
+          </div>
+        </div>
+        <div class="card p-5 md:col-span-2">
+          <div class="flex items-center justify-between">
+            <div class="text-[11px] uppercase tracking-widest text-dim">Quick start — price an option</div>
+            <button class="btn-ghost text-[11px]" @click="copyToClipboard(curlExample())">⧉ Copy curl</button>
+          </div>
+          <pre class="num text-[12px] mt-2 overflow-x-auto bg-bg p-3 rounded-md border border-border" x-text="curlExample()"></pre>
+        </div>
+      </div>
+
+      <!-- Highlights: 8 most useful endpoints, grouped, with one-liners.
+           Lower friction than scanning the full Swagger before knowing
+           what's there. -->
+      <div class="card p-5 mt-4">
+        <div class="text-[11px] uppercase tracking-widest text-dim">Endpoints at a glance</div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2 mt-3 text-[13px]">
+          <template x-for="ep in apiHighlights" :key="ep.path">
+            <div class="flex items-baseline gap-3 py-1 border-b border-border last:border-0">
+              <span class="text-[10px] num font-bold uppercase w-12 shrink-0"
+                    :class="{'text-green': ep.method==='GET', 'text-amber': ep.method==='POST', 'text-red': ep.method==='DELETE'}"
+                    x-text="ep.method"></span>
+              <span class="num text-cyan w-56 shrink-0 truncate" x-text="ep.path"></span>
+              <span class="text-dim flex-1" x-text="ep.desc"></span>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <!-- Full Swagger — opens inline; "open in new tab" link for those
+           who want a clean view. -->
+      <div class="card p-5 mt-4">
+        <div class="flex items-center justify-between mb-3">
+          <div class="text-[11px] uppercase tracking-widest text-dim">Full OpenAPI · Swagger UI</div>
+          <a class="btn-ghost text-[11px]" :href="'/docs'" target="_blank" rel="noopener">Open in new tab ↗</a>
+        </div>
+        <iframe src="/docs" class="w-full h-[720px] rounded-md" style="background:#fff;"></iframe>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- Command palette (Cmd/Ctrl + K) -->
+<div x-show="cmdkOpen" x-cloak @click.self="cmdkOpen = false" class="cmdk-overlay">
+  <div class="cmdk-panel">
+    <div class="p-4 border-b border-border">
+      <input type="text" autofocus x-model="cmdkQuery"
+             class="w-full bg-transparent text-lg outline-none num"
+             placeholder="Type to filter pages…" />
+    </div>
+    <div class="max-h-80 overflow-y-auto py-2">
+      <template x-for="(m, i) in cmdkMatches" :key="m.id + m.kind">
+        <div class="cmdk-item" :data-active="i === cmdkIdx" @click="cmdkSelect(m)" @mouseenter="cmdkIdx = i">
+          <span class="text-[10px] num text-dim uppercase tracking-wider" x-text="m.kind"></span>
+          <span class="flex-1 text-sm" x-text="m.label"></span>
+          <span class="text-[10px] num text-dim" x-text="'↵'"></span>
+        </div>
+      </template>
+      <div x-show="!cmdkMatches.length" class="p-6 text-center text-dim text-sm">
+        No matches for "<span x-text="cmdkQuery"></span>"
+      </div>
+    </div>
+    <div class="px-4 py-2 border-t border-border text-[10px] text-dim flex gap-4">
+      <span>↑↓ navigate</span><span>↵ open</span><span>esc close</span>
+    </div>
+  </div>
+</div>
+
+<script>
+function qf() {
+  return {
+    // state
+    active: localStorage.getItem('qf_active') || 'overview',
+    apiKey: localStorage.getItem('qf_api_key') || '',
+    apiStatus: 'connecting',
+    apiVersion: null,
+    nav: [
+      { id: 'overview',  label: 'Overview',        icon: '<svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="2" d="M4 6h16M4 12h16M4 18h10"/></svg>' },
+      { id: 'options',   label: 'Options Lab',     icon: '<svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>' },
+      { id: 'backtest',  label: 'Strategy Backtest', icon: '<svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="2" d="M9 19V6l12-3v13M9 19c0 1.66-1.34 3-3 3s-3-1.34-3-3 1.34-3 3-3 3 1.34 3 3z"/></svg>', pulse: true },
+      { id: 'portfolio', label: 'Portfolio Opt',    icon: '<svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="2" d="M11 3.055A9.001 9.001 0 1020.945 13H11V3.055z"/><path stroke-width="2" d="M20.488 9H15V3.512A9.025 9.025 0 0120.488 9z"/></svg>' },
+      { id: 'risk',      label: 'Risk Analysis',    icon: '<svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="2" d="M12 9v2m0 4h.01M4.93 4.93a10 10 0 0014.14 14.14A10 10 0 004.93 4.93z"/></svg>' },
+      { id: 'ml',        label: 'ML Training',      icon: '<svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="2" d="M9.663 17h4.673M12 3v1M5.05 5.05l.707.707M3 12h1M19.95 5.05l-.707.707M21 12h-1M12 17a5 5 0 01-5-5 5 5 0 1110 0 5 5 0 01-5 5z"/></svg>' },
+      { id: 'jobs',      label: 'Async Jobs',       icon: '<svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="2" d="M12 8v4l3 3M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>' },
+      { id: 'alerts',    label: 'Alerts',           icon: '<svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="2" d="M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 00-5-5.9V4a1 1 0 10-2 0v1.1A6 6 0 006 11v3.2c0 .5-.2 1-.6 1.4L4 17h5m6 0a3 3 0 11-6 0"/></svg>', pulse: true },
+      { id: 'live',      label: 'Live Signals',     icon: '<svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>' },
+      { id: 'docs',      label: 'API Reference',    icon: '<svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="2" d="M10 6H5a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-5M14 4h6m0 0v6m0-6L10 14"/></svg>' },
+    ],
+    overviewKpis: [
+      { key: 'ret',    label: 'Total Return · SPY 10Y', value: '—', color: 'text-text',  trend: 'cumulative', trendColor: 'text-dim', accent: '#00D98F', arrow: '' },
+      { key: 'sharpe', label: 'Sharpe',                 value: '—', color: 'text-cyan',  trend: 'risk-adjusted', trendColor: 'text-dim', accent: '#00D9FF', arrow: '' },
+      { key: 'mdd',    label: 'Max Drawdown',           value: '—', color: 'text-red',   trend: '2020 COVID', trendColor: 'text-dim', accent: '#FF4E6B', arrow: '' },
+      { key: 'n_strat',label: 'Active Strategies',      value: '12',color: 'text-purple',trend: 'Momentum · MR · Factor · ML', trendColor: 'text-dim', accent: '#B794F4', arrow: '' },
+    ],
+    modules: [
+      { name: '◆ Data',       desc: 'Synthetic GBM + yfinance loader + 2,516 cached ETF bars',   color: 'text-cyan',   goto: 'backtest' },
+      { name: '◈ Options',    desc: 'BS, CRR, Monte Carlo exotics, closed-form Greeks',          color: 'text-purple', goto: 'options' },
+      { name: '◎ Portfolio',  desc: 'Markowitz, ERC, Black-Litterman, HRP, CVaR-LP',             color: 'text-purple', goto: 'portfolio' },
+      { name: '⚠ Risk',       desc: 'VaR × 4 methods, stress tests, Kelly, MC simulation',       color: 'text-amber',  goto: 'risk' },
+      { name: '✦ ML',         desc: 'Features, regime, walk-forward trainer with HP search',     color: 'text-green',  goto: 'ml' },
+      { name: '⚗ Backtest',   desc: 'Event-driven, broker sim, monthly rebalance, TCA',          color: 'text-cyan',   goto: 'backtest' },
+      { name: '🔔 Alerts',    desc: 'Threshold rules + live event stream over WebSocket',        color: 'text-amber',  goto: 'alerts' },
+      { name: '📡 Live',      desc: 'Real-time strategy signals + job lifecycle events',         color: 'text-green',  goto: 'live' },
+    ],
+    strategies: [
+      { id: 'momentum',          label: 'Momentum(120)' },
+      { id: 'ma_crossover',      label: 'MA 20/100' },
+      { id: 'bollinger_mr',      label: 'Bollinger MR' },
+      { id: 'donchian',          label: 'Donchian Breakout' },
+      { id: 'rsi_reversal',      label: 'RSI Reversal' },
+      { id: 'factor',            label: 'Factor Composite' },
+      { id: 'cross_sec_momentum',label: 'Cross-Sec Momentum' },
+      { id: 'dual_momentum',     label: 'Dual Momentum' },
+      { id: 'regime_switch',     label: 'Regime Switch' },
+      { id: 'vol_target_momentum', label: 'VolTarget(Momentum)' },
+      { id: 'buy_and_hold',      label: 'Buy & Hold' },
+    ],
+
+    // inputs
+    opt: { S: 100, K: 100, T: 1.0, r: 0.04, sigma: 0.20, option: 'call', loading: false, result: null, error: null, elapsed: null },
+    bt:  { strategy: 'ma_crossover', capital: 100000, sizing: 0.25, rebalance: 'monthly', tickers_raw: 'SPY,QQQ,IWM,TLT,GLD', loading: false, result: null, error: null, elapsed: null },
+    pf:  { objective: 'max_sharpe', start: '2015-01-01', end: '2025-01-01', rf: 0.02, tickers_raw: 'SPY,QQQ,IWM,TLT,GLD', loading: false, result: null, error: null },
+    risk:{ source: 'SPY', conf: 0.95, method: 'historical', loading: false, result: null, error: null, _returns: [] },
+    ml:  { ticker: 'SPY', start: '2010-01-01', end: '2025-01-01', n_estimators: 100, max_depth: 3, loading: false, result: null, error: null },
+
+    // Async jobs
+    jobs: { list: [], submitting: false, _poll: null },
+
+    // WebSocket: alerts + live signals. `totalReceived` is monotonic for
+    // the sidebar counter; `lastTickAt` (ms epoch) drives a flash-on-tick
+    // animation. `_backoff` and `_reconnectTimer` are managed by
+    // _connectWs's auto-reconnect logic.
+    alerts: { status: 'disconnected', events: [], totalReceived: 0, lastTickAt: 0,
+              _ws: null, _backoff: 1000, _reconnectTimer: null },
+    live:   { status: 'disconnected', events: [], count: 0, last: null,
+              totalReceived: 0, lastTickAt: 0,
+              _ws: null, _backoff: 1000, _reconnectTimer: null },
+
+    apiUptime: null,
+
+    // API Reference page — curated endpoint highlights so visitors can
+    // see what's available without reading the entire Swagger.
+    apiHighlights: [
+      { method: 'GET',    path: '/healthz',                desc: 'Liveness probe — uptime + version.' },
+      { method: 'GET',    path: '/v1/market/data/{ticker}',desc: 'OHLCV bars for a ticker (yfinance, cached).' },
+      { method: 'POST',   path: '/v1/options/price',       desc: 'Black-Scholes / CRR / Monte-Carlo pricing + Greeks.' },
+      { method: 'POST',   path: '/v1/backtest',            desc: 'Run an event-driven backtest with sizing + rebalance.' },
+      { method: 'POST',   path: '/v1/backtest/compare',    desc: 'Run N strategies in parallel, get a leaderboard.' },
+      { method: 'POST',   path: '/v1/portfolio/optimize',  desc: 'Markowitz / ERC / Black-Litterman / HRP / CVaR-LP.' },
+      { method: 'POST',   path: '/v1/risk/var',            desc: 'VaR — historical, parametric, MC, EVT.' },
+      { method: 'POST',   path: '/v1/ml/train',            desc: 'Train an ML strategy with walk-forward CV.' },
+      { method: 'GET',    path: '/v1/jobs',                desc: 'Async job queue — submit + poll long-running tasks.' },
+      { method: 'GET',    path: '/v1/audit',               desc: 'Recent authenticated API calls (compliance log).' },
+      { method: 'POST',   path: '/v1/alerts/rules',        desc: 'Threshold-based alert rules (Slack/webhook fan-out).' },
+      { method: 'GET',    path: '/ws/events?topic=signals',desc: 'WebSocket: real-time signals, alerts, job events.' },
+    ],
+
+    // Bootstrap + error UX
+    keyBootstrapped: false,   // true = auto-fetched from /v1/meta/dev-key
+    allowUnauth: false,       // true when server has QUANTFORGE_ALLOW_UNAUTH=true
+    overviewError: null,      // surfaced when Overview KPIs fail to load
+
+    // Overview — leaderboard + activity + live stats
+    leaderboard: [],
+    leaderboardLoading: false,
+    activity: [],
+    sparklines: { ret: [], sharpe: [], mdd: [], n_strat: [] },
+    serverLoad: 0,              // rough pct-of-limit ±
+    uptimeFmt: '—',
+    _uptimeTimer: null,
+
+    // Command palette
+    cmdkOpen: false,
+    cmdkQuery: '',
+    cmdkIdx: 0,
+
+
+    // helpers
+    fmt(v, d=2) { if (v == null || Number.isNaN(v)) return '—'; return (+v).toFixed(d); },
+    pct(v, d=2) { if (v == null || Number.isNaN(v)) return '—'; return ((+v)*100).toFixed(d)+'%'; },
+
+    saveApiKey() { localStorage.setItem('qf_api_key', this.apiKey); },
+
+    // Resolve the public API base URL for display in the Reference page.
+    // Uses the qf-api-host meta when the UI is on Vercel, else falls
+    // back to the current origin (works for same-origin Docker deploys).
+    apiBaseUrl() {
+      const meta = (document.querySelector('meta[name="qf-api-host"]') || {}).content || '';
+      return meta ? `https://${meta}` : location.origin;
+    },
+    curlExample() {
+      const base = this.apiBaseUrl();
+      const auth = this.allowUnauth
+        ? '# demo deploy — no API key required'
+        : "  -H 'X-API-Key: <your-key>' \\";
+      return `${auth}
+curl -sS -X POST "${base}/v1/options/price" \\
+  -H 'Content-Type: application/json' \\
+  -d '{
+    "spot": 100, "strike": 100, "rate": 0.05,
+    "vol": 0.2, "tenor": 0.5, "side": "call",
+    "method": "black_scholes"
+  }'`;
+    },
+    async copyToClipboard(text) {
+      try { await navigator.clipboard.writeText(text); } catch (_) {}
+    },
+
+    async api(path, init={}) {
+      const headers = Object.assign({ 'Content-Type': 'application/json' }, init.headers || {});
+      if (this.apiKey) headers['X-API-Key'] = this.apiKey;
+      const r = await fetch(path, { ...init, headers });
+      if (!r.ok) {
+        let msg;
+        try { msg = (await r.json()).detail || r.statusText; } catch { msg = r.statusText; }
+        throw new Error(r.status + ' · ' + msg);
+      }
+      return r.json();
+    },
+
+    async init() {
+      this.$watch('active', v => {
+        localStorage.setItem('qf_active', v);
+        if (v === 'jobs') this.refreshJobs();
+      });
+      // Connect both event streams immediately so the dashboard feels
+      // alive from the moment the page loads. The sidebar counters tick
+      // whether or not the user has navigated to Alerts or Live yet.
+      this.connectAlerts();
+      this.connectLive();
+      try {
+        const h = await (await fetch('/healthz')).json();
+        this.apiStatus = h.status;
+        this.apiVersion = h.version;
+      } catch (e) { this.apiStatus = 'unhealthy'; }
+
+      // First-visit bootstrap: detect server posture so the dashboard
+      // Just Works without the user having to fish for an API key.
+      //   dev_mode + dev_key → local dev: auto-fill the generated key
+      //   allow_unauth       → public demo deploy: skip the key prompt;
+      //                        all API calls go anonymously
+      //   neither            → prod hardened: user must paste a key
+      try {
+        const meta = await (await fetch('/v1/meta/dev-key')).json();
+        if (meta && meta.allow_unauth) {
+          this.allowUnauth = true;
+        }
+        if (meta && meta.dev_mode && meta.dev_key) {
+          if (!this.apiKey) {
+            this.apiKey = meta.dev_key;
+            this.saveApiKey();
+            this.keyBootstrapped = true;
+          } else if (this.apiKey !== meta.dev_key) {
+            // Cached key is stale (server restarted with a new dev key).
+            // Probe it; if it 401s, swap in the fresh one silently.
+            try {
+              const probe = await fetch('/v1/jobs?limit=1', { headers: { 'X-API-Key': this.apiKey } });
+              if (probe.status === 401) {
+                this.apiKey = meta.dev_key;
+                this.saveApiKey();
+                this.keyBootstrapped = true;
+              }
+            } catch (_) {}
+          }
+        }
+      } catch (_) { /* no dev-key endpoint; stay unauth */ }
+
+      this.loadOverview();
+      this.refreshActivity();
+      this._startUptimeClock();
+      this._wireCmdK();
+      // render on tab change
+      this.$watch('active', () => { this.$nextTick(() => this.renderCharts()); });
+      this.$nextTick(() => this.renderCharts());
+
+      // Real-time refresh ticks. Activity feed runs on every page so the
+      // sidebar's recent-events list stays fresh; jobs only refreshes when
+      // the user is on the Jobs tab (heavier payload). The /healthz poll
+      // is folded into _startUptimeClock so we hit Render once per tick.
+      this.jobs._poll = setInterval(() => {
+        if (!this.apiKey && !this.allowUnauth) return;
+        this.refreshActivity();
+        if (this.active === 'jobs') this.refreshJobs();
+      }, 3000);
+    },
+
+    // ---- Overview leaderboard + activity -----------------------------------
+    async loadLeaderboard() {
+      if ((!this.apiKey && !this.allowUnauth) || this.leaderboardLoading) return;
+      this.leaderboardLoading = true;
+      try {
+        const mk = (strategy, params, size=0.5, rebalance='weekly') => ({
+          strategy, params, tickers: ['SPY'],
+          start: '2023-01-01', end: '2024-01-01',
+          capital: 100000, sizing_fraction: size, rebalance,
+        });
+        const payload = { strategies: [
+          mk('buy_and_hold', {}, 1.0, 'bar'),
+          mk('momentum', {lookback: 60}),
+          mk('ma_crossover', {fast: 20, slow: 60}),
+          mk('rsi_reversal', {}),
+        ]};
+        const r = await this.api('/v1/backtest/compare', {
+          method: 'POST', body: JSON.stringify(payload),
+        });
+        this.leaderboard = (r.ranked || []).filter(x => x.summary_stats);
+      } catch (e) { console.error('leaderboard failed:', e); }
+      this.leaderboardLoading = false;
+    },
+
+    async refreshActivity() {
+      if (!this.apiKey && !this.allowUnauth) return;
+      try {
+        const r = await this.api('/v1/audit?limit=20');
+        this.activity = r || [];
+      } catch (_) { /* silent */ }
+    },
+
+    _startUptimeClock() {
+      const tick = async () => {
+        try {
+          const h = await (await fetch('/healthz')).json();
+          this.apiStatus = h.status;
+          this.apiVersion = h.version;
+          this.apiUptime = h.uptime_s;
+          const s = Math.floor(h.uptime_s || 0);
+          const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
+          this.uptimeFmt = hh ? `${hh}h ${mm}m` : mm ? `${mm}m ${ss}s` : `${ss}s`;
+          // Synthesize a server-load metric from in-flight jobs + activity rate
+          this.serverLoad = Math.min(95, (this.jobs.list.filter(j => j.status === 'running').length * 20)
+                                        + Math.min(50, this.activity.length * 2));
+        } catch (_) { this.apiStatus = 'unhealthy'; }
+      };
+      tick();
+      this._uptimeTimer = setInterval(tick, 3000);
+    },
+
+    // ---- Command palette (Cmd/Ctrl + K) -----------------------------------
+    _wireCmdK() {
+      window.addEventListener('keydown', (e) => {
+        if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
+          e.preventDefault(); this.cmdkOpen = !this.cmdkOpen; this.cmdkQuery = ''; this.cmdkIdx = 0;
+        } else if (this.cmdkOpen) {
+          if (e.key === 'Escape') { this.cmdkOpen = false; }
+          else if (e.key === 'ArrowDown') { e.preventDefault(); this.cmdkIdx = Math.min(this.cmdkIdx + 1, this.cmdkMatches.length - 1); }
+          else if (e.key === 'ArrowUp')   { e.preventDefault(); this.cmdkIdx = Math.max(0, this.cmdkIdx - 1); }
+          else if (e.key === 'Enter')     { e.preventDefault(); this.cmdkSelect(this.cmdkMatches[this.cmdkIdx]); }
+        }
+      });
+    },
+
+    get cmdkMatches() {
+      const q = (this.cmdkQuery || '').toLowerCase().trim();
+      const items = this.nav.map(n => ({ kind: 'page', id: n.id, label: n.label }));
+      if (!q) return items;
+      return items.filter(i => i.label.toLowerCase().includes(q) || i.id.includes(q));
+    },
+
+    cmdkSelect(item) {
+      if (!item) return;
+      if (item.kind === 'page') this.active = item.id;
+      this.cmdkOpen = false;
+    },
+
+    // ---- Sparkline renderer (canvas) --------------------------------------
+    _drawSpark(canvas, values, color) {
+      if (!canvas || !values || values.length < 2) return;
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      const min = Math.min(...values), max = Math.max(...values);
+      const range = (max - min) || 1;
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      values.forEach((v, i) => {
+        const x = (i / (values.length - 1)) * w;
+        const y = h - ((v - min) / range) * (h - 4) - 2;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      // gradient fill
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, color.replace(')', ', 0.35)').replace('rgb', 'rgba'));
+      grad.addColorStop(1, color.replace(')', ', 0)').replace('rgb', 'rgba'));
+      ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+    },
+
+    _renderSparks() {
+      const sparks = [
+        { id: 'spark-ret',    values: this.sparklines.ret,    color: 'rgb(0, 217, 143)' },
+        { id: 'spark-sharpe', values: this.sparklines.sharpe, color: 'rgb(0, 217, 255)' },
+        { id: 'spark-mdd',    values: this.sparklines.mdd,    color: 'rgb(255, 78, 107)' },
+        { id: 'spark-n_strat',values: this.sparklines.n_strat,color: 'rgb(183, 148, 244)' },
+      ];
+      for (const s of sparks) {
+        const canvas = document.getElementById(s.id);
+        if (canvas) this._drawSpark(canvas, s.values, s.color);
+      }
+    },
+
+    // ---- Jobs ---------------------------------------------------------------
+    async refreshJobs() {
+      if (!this.apiKey && !this.allowUnauth) return;
+      try {
+        this.jobs.list = await this.api('/v1/jobs?limit=20');
+      } catch (e) { /* silent */ }
+    },
+    async submitJobBacktest() {
+      this.jobs.submitting = true;
+      try {
+        await this.api('/v1/jobs/backtest', {
+          method: 'POST',
+          body: JSON.stringify({
+            strategy: 'dual_momentum', tickers: ['SPY','QQQ','IWM','TLT','GLD'],
+            start: '2015-01-01', end: '2025-01-01',
+            capital: 100000, sizing_fraction: 1.0, rebalance: 'monthly',
+          }),
+        });
+        await this.refreshJobs();
+      } catch (e) { alert('submit failed: ' + e.message); }
+      this.jobs.submitting = false;
+    },
+    async cancelJob(id) {
+      try {
+        await this.api(`/v1/jobs/${id}`, { method: 'DELETE' });
+        await this.refreshJobs();
+      } catch (e) {}
+    },
+
+    // ---- WebSocket utilities ----------------------------------------------
+    _openWs(topic, onEvent) {
+      const key = encodeURIComponent(this.apiKey || '');
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      // Vercel rewrites don't proxy WebSocket upgrades, so the UI connects
+      // straight to the API host when `qf-api-host` is provided. For
+      // same-origin deploys (local dev, Docker) the meta is empty and we
+      // fall back to location.host.
+      const override = (document.querySelector('meta[name="qf-api-host"]') || {}).content || '';
+      const host = override || location.host || 'localhost:8000';
+      const url   = `${proto}://${host}/ws/events?topic=${encodeURIComponent(topic)}&api_key=${key}`;
+      try {
+        const ws = new WebSocket(url);
+        ws.onopen  = () => onEvent({ type: 'open' });
+        ws.onclose = () => onEvent({ type: 'close' });
+        ws.onerror = () => onEvent({ type: 'error' });
+        ws.onmessage = (ev) => {
+          try { onEvent({ type: 'message', data: JSON.parse(ev.data) }); }
+          catch (_) {}
+        };
+        return ws;
+      } catch (e) {
+        return null;
+      }
+    },
+
+    // Connect, auto-reconnect with capped exponential backoff. Used for
+    // both alerts and live signals. Survives navigation across tabs so
+    // counters keep ticking even when the user is on Overview/Backtest.
+    _connectWs(channel, topic, onMessage) {
+      const target = this[channel];
+      if (target._ws) { try { target._ws.close(); } catch (_) {} }
+      target.status = 'connecting';
+      const backoff = (target._backoff || 1000);  // start at 1s
+      target._ws = this._openWs(topic, (ev) => {
+        if (ev.type === 'open') {
+          target.status = 'connected';
+          target._backoff = 1000;  // reset on success
+        }
+        if (ev.type === 'close' || ev.type === 'error') {
+          target.status = ev.type === 'error' ? 'error' : 'disconnected';
+          // Schedule a reconnect — only one in flight at a time.
+          if (target._reconnectTimer) return;
+          const wait = Math.min(backoff, 15000);
+          target._backoff = Math.min(backoff * 2, 15000);
+          target._reconnectTimer = setTimeout(() => {
+            target._reconnectTimer = null;
+            this._connectWs(channel, topic, onMessage);
+          }, wait);
+        }
+        if (ev.type === 'message' && ev.data.topic !== 'system') {
+          onMessage(ev.data);
+        }
+      });
+    },
+
+    connectAlerts() {
+      this._connectWs('alerts', 'alerts', (data) => {
+        this.alerts.events.unshift(data);
+        if (this.alerts.events.length > 200) this.alerts.events.pop();
+        // Counter ticks on every alert — drives sidebar pulse.
+        this.alerts.totalReceived = (this.alerts.totalReceived || 0) + 1;
+        this.alerts.lastTickAt = Date.now();
+      });
+    },
+
+    connectLive() {
+      this._connectWs('live', 'signals', (data) => {
+        if (data.topic !== 'signals') return;
+        this.live.events.unshift(data);
+        this.live.last = data.data;
+        // Sliding 60-second window for the "signals/min" pill.
+        this.live.count = this.live.events.filter(e => (Date.now()/1000 - e.ts) < 60).length;
+        if (this.live.events.length > 200) this.live.events.pop();
+        this.live.totalReceived = (this.live.totalReceived || 0) + 1;
+        this.live.lastTickAt = Date.now();
+      });
+    },
+
+    demoAlert() {
+      const msg = { topic: 'alerts', ts: Date.now()/1000, data: {
+        severity: 'warning', title: 'Demo alert',
+        detail: 'This is a local demo — fired from the UI, no server round-trip.'
+      }};
+      this.alerts.events.unshift(msg);
+    },
+    demoSignal() {
+      const symbols = ['SPY','QQQ','IWM','TLT','GLD','BTC-USD'];
+      const strats  = ['momentum','dual_momentum','donchian','regime_switch'];
+      const dir = [-1, 0, 1][Math.floor(Math.random() * 3)];
+      const msg = { topic: 'signals', ts: Date.now()/1000, data: {
+        symbol: symbols[Math.floor(Math.random() * symbols.length)],
+        direction: dir,
+        strategy: strats[Math.floor(Math.random() * strats.length)],
+      }};
+      this.live.events.unshift(msg);
+      this.live.last = msg.data;
+      this.live.count += 1;
+    },
+
+    async loadOverview() {
+      this.overviewError = null;
+      const tickers = ['SPY', 'QQQ', 'IWM', 'TLT', 'GLD'];
+      if (!this.apiKey && !this.allowUnauth) {
+        this.overviewError = "No API key set. Click the 'API key' section in the sidebar to enter one.";
+        return;
+      }
+      try {
+        const series = await Promise.all(tickers.map(async t => {
+          const r = await this.api(`/v1/market/data/${t}?start=2015-01-01&end=2025-01-01&sample=400`);
+          const base = r.bars[0].close;
+          return { name: t, data: r.bars.map(b => [new Date(b.date).getTime(), 100 * b.close / base]) };
+        }));
+        this._renderHeroChart(series);
+
+        // Compute KPIs from SPY
+        const spy = series[0].data;
+        const first = spy[0][1], last = spy[spy.length-1][1];
+        const ret = last/first - 1;
+        const dailyRets = [];
+        for (let i = 1; i < spy.length; i++) dailyRets.push(spy[i][1]/spy[i-1][1] - 1);
+        const mean = dailyRets.reduce((a,b)=>a+b,0)/dailyRets.length;
+        const variance = dailyRets.reduce((a,b)=>a+(b-mean)**2,0)/(dailyRets.length-1);
+        const sharpe = mean / Math.sqrt(variance) * Math.sqrt(252);
+        // Max drawdown on sampled series
+        let peak = -Infinity, mdd = 0;
+        for (const [,v] of spy) { if (v>peak) peak=v; mdd = Math.min(mdd, v/peak - 1); }
+
+        // Rolling 63-day windowed stats for each sparkline
+        const win = 63;
+        const sparkRet = [], sparkSharpe = [], sparkMdd = [];
+        for (let i = win; i < dailyRets.length; i += 10) {
+          const window = dailyRets.slice(i - win, i);
+          const m = window.reduce((a,b)=>a+b, 0) / win;
+          const v = window.reduce((a,b)=>a+(b-m)**2, 0) / (win-1);
+          const sd = Math.sqrt(v);
+          sparkRet.push(m * 252);
+          sparkSharpe.push(sd > 0 ? m / sd * Math.sqrt(252) : 0);
+          // rolling MDD
+          let p = spy[i - win][1], d = 0;
+          for (let j = i - win + 1; j <= i; j++) {
+            if (spy[j][1] > p) p = spy[j][1];
+            d = Math.min(d, spy[j][1]/p - 1);
+          }
+          sparkMdd.push(Math.abs(d));
+        }
+        this.sparklines.ret    = sparkRet;
+        this.sparklines.sharpe = sparkSharpe;
+        this.sparklines.mdd    = sparkMdd;
+        this.sparklines.n_strat = [8, 8, 9, 10, 10, 11, 12, 12, 12, 12]; // module history
+        this.$nextTick(() => this._renderSparks());
+
+        // KPI polish — add deltas + arrows
+        this.overviewKpis[0].value = this.pct(ret);
+        this.overviewKpis[0].arrow = ret >= 0 ? '▲' : '▼';
+        this.overviewKpis[0].trendColor = ret >= 0 ? 'text-green' : 'text-red';
+        this.overviewKpis[0].trend = 'cumulative · ' + spy.length + ' bars';
+        this.overviewKpis[1].value = this.fmt(sharpe, 2);
+        this.overviewKpis[1].arrow = sharpe >= 1 ? '▲' : sharpe >= 0.5 ? '→' : '▼';
+        this.overviewKpis[1].trendColor = sharpe >= 1 ? 'text-green' : sharpe >= 0.5 ? 'text-cyan' : 'text-amber';
+        this.overviewKpis[1].trend = sharpe >= 1 ? 'excellent' : sharpe >= 0.5 ? 'decent' : 'weak';
+        this.overviewKpis[2].value = this.pct(mdd);
+        this.overviewKpis[2].arrow = '▼';
+        this.overviewKpis[2].trendColor = 'text-red';
+        this.overviewKpis[2].trend = 'worst over 10Y';
+      } catch (e) {
+        console.error(e);
+        this.overviewError = 'Could not load market data: ' + (e.message || e);
+      }
+    },
+
+    renderCharts() {
+      if (this.active === 'backtest' && this.bt.result) this._renderBtChart();
+      if (this.active === 'portfolio' && this.pf.result) this._renderPfChart();
+      if (this.active === 'risk' && this.risk.result) this._renderRiskHist();
+      if (this.active === 'ml' && this.ml.result) this._renderMlChart();
+    },
+
+    _baseChart(more={}) {
+      return Object.assign({
+        chart: { background: 'transparent', toolbar: { show: false }, animations: { enabled: true, speed: 350 }, foreColor: '#8B95AD' },
+        grid: { borderColor: '#2A3247', strokeDashArray: 3, xaxis: { lines: { show: false } } },
+        dataLabels: { enabled: false },
+        stroke: { width: 2, curve: 'smooth' },
+        tooltip: { theme: 'dark', x: { format: 'dd MMM yyyy' } },
+        xaxis: { labels: { style: { colors: '#8B95AD', fontFamily: 'JetBrains Mono' } }, axisBorder: { color: '#2A3247' }, axisTicks: { color: '#2A3247' } },
+        yaxis: { labels: { style: { colors: '#8B95AD', fontFamily: 'JetBrains Mono' } } },
+        theme: { mode: 'dark' },
+        legend: { labels: { colors: '#F0F2F6' } },
+      }, more);
+    },
+
+    _renderHeroChart(series) {
+      const el = document.querySelector('#heroChart'); if (!el) return;
+      el.innerHTML = '';
+      new ApexCharts(el, this._baseChart({
+        series, chart: { type: 'line', height: 360, background: 'transparent', toolbar: { show: false }, foreColor: '#8B95AD' },
+        xaxis: { type: 'datetime', labels: { style: { colors: '#8B95AD', fontFamily: 'JetBrains Mono' } } },
+        yaxis: { labels: { formatter: v => this.fmt(v, 0), style: { colors: '#8B95AD', fontFamily: 'JetBrains Mono' } } },
+        colors: ['#FFFFFF', '#00D9FF', '#00D98F', '#B794F4', '#FFB547'],
+        stroke: { width: [1.8, 2.2, 2.2, 2.2, 2.2], dashArray: [5, 0, 0, 0, 0] },
+      })).render();
+    },
+
+    async priceOption() {
+      this.opt.loading = true; this.opt.error = null; this.opt.result = null;
+      const t0 = performance.now();
+      try {
+        this.opt.result = await this.api('/v1/options/price', { method: 'POST', body: JSON.stringify(this.opt) });
+      } catch (e) { this.opt.error = e.message; }
+      this.opt.elapsed = (performance.now() - t0).toFixed(0);
+      this.opt.loading = false;
+    },
+
+    async runBacktest() {
+      this.bt.loading = true; this.bt.error = null; this.bt.result = null;
+      const t0 = performance.now();
+      try {
+        const body = {
+          strategy: this.bt.strategy, params: {},
+          tickers: this.bt.tickers_raw.split(',').map(s=>s.trim().toUpperCase()).filter(Boolean),
+          start: '2015-01-01', end: '2025-01-01',
+          capital: +this.bt.capital, sizing_fraction: +this.bt.sizing,
+          rebalance: this.bt.rebalance,
+        };
+        this.bt.result = await this.api('/v1/backtest', { method: 'POST', body: JSON.stringify(body) });
+        this.$nextTick(() => this._renderBtChart());
+      } catch (e) { this.bt.error = e.message; }
+      this.bt.elapsed = (performance.now() - t0).toFixed(0);
+      this.bt.loading = false;
+    },
+
+    _renderBtChart() {
+      const el = document.querySelector('#btChart'); if (!el || !this.bt.result) return;
+      el.innerHTML = '';
+      const pts = Object.entries(this.bt.result.equity_curve_sample)
+        .map(([d,v]) => [new Date(d).getTime(), +v]);
+      new ApexCharts(el, this._baseChart({
+        series: [{ name: this.bt.strategy, data: pts }],
+        chart: { type: 'area', height: 360, background: 'transparent', toolbar: { show: false }, foreColor: '#8B95AD' },
+        colors: ['#00D9FF'],
+        stroke: { width: 2 },
+        fill: { type: 'gradient', gradient: { shadeIntensity: 1, opacityFrom: 0.32, opacityTo: 0, stops: [0, 90, 100] } },
+        xaxis: { type: 'datetime', labels: { style: { colors: '#8B95AD', fontFamily: 'JetBrains Mono' } } },
+        yaxis: { labels: { formatter: v => '$' + Math.round(v).toLocaleString() } },
+      })).render();
+    },
+
+    async runOptimize() {
+      this.pf.loading = true; this.pf.error = null; this.pf.result = null;
+      try {
+        const body = {
+          tickers: this.pf.tickers_raw.split(',').map(s=>s.trim().toUpperCase()).filter(Boolean),
+          start: this.pf.start, end: this.pf.end,
+          objective: this.pf.objective, risk_free: +this.pf.rf,
+        };
+        this.pf.result = await this.api('/v1/portfolio/optimize', { method: 'POST', body: JSON.stringify(body) });
+        this.$nextTick(() => this._renderPfChart());
+      } catch (e) { this.pf.error = e.message; }
+      this.pf.loading = false;
+    },
+
+    _renderPfChart() {
+      const el = document.querySelector('#pfChart'); if (!el || !this.pf.result) return;
+      el.innerHTML = '';
+      const names = Object.keys(this.pf.result.weights);
+      const vals  = Object.values(this.pf.result.weights).map(v => +v);
+      new ApexCharts(el, this._baseChart({
+        series: [{ name: 'weight', data: vals }],
+        chart: { type: 'bar', height: 320, background: 'transparent', toolbar: { show: false }, foreColor: '#8B95AD' },
+        colors: ['#00D9FF'],
+        plotOptions: { bar: { horizontal: true, borderRadius: 6, distributed: true, dataLabels: { position: 'top' } } },
+        dataLabels: { enabled: true, formatter: v => (v*100).toFixed(1)+'%', style: { colors: ['#F0F2F6'], fontFamily: 'JetBrains Mono' } },
+        xaxis: { categories: names, labels: { formatter: v => (v*100).toFixed(0)+'%' } },
+      })).render();
+    },
+
+    async runVar() {
+      this.risk.loading = true; this.risk.error = null; this.risk.result = null;
+      try {
+        let rets;
+        if (this.risk.source === 'synthetic') {
+          // box-muller GBM innovations
+          rets = [];
+          for (let i = 0; i < 1000; i++) {
+            const u = 1 - Math.random(), v = 1 - Math.random();
+            rets.push(0.0003 + 0.015 * Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v));
+          }
+        } else {
+          const r = await this.api(`/v1/market/data/${this.risk.source}?start=2015-01-01&end=2025-01-01&sample=2500`);
+          rets = [];
+          for (let i = 1; i < r.bars.length; i++) rets.push(r.bars[i].close / r.bars[i-1].close - 1);
+        }
+        this.risk._returns = rets;
+        this.risk.result = await this.api('/v1/risk/var', {
+          method: 'POST',
+          body: JSON.stringify({ returns: rets, confidence: +this.risk.conf, method: this.risk.method }),
+        });
+        this.$nextTick(() => this._renderRiskHist());
+      } catch (e) { this.risk.error = e.message; }
+      this.risk.loading = false;
+    },
+
+    _renderRiskHist() {
+      const el = document.querySelector('#riskHist'); if (!el || !this.risk._returns.length) return;
+      el.innerHTML = '';
+      const rets = this.risk._returns.map(v => v*100);
+      const min = Math.min(...rets), max = Math.max(...rets), bins = 50;
+      const step = (max - min) / bins;
+      const counts = Array(bins).fill(0), labels = [];
+      for (let i = 0; i < bins; i++) labels.push((min + i*step).toFixed(2));
+      for (const r of rets) {
+        const idx = Math.min(bins-1, Math.floor((r - min) / step));
+        counts[idx]++;
+      }
+      new ApexCharts(el, this._baseChart({
+        series: [{ name: 'count', data: counts }],
+        chart: { type: 'bar', height: 280, background: 'transparent', toolbar: { show: false }, foreColor: '#8B95AD' },
+        colors: ['#00D9FF'],
+        plotOptions: { bar: { columnWidth: '95%' } },
+        xaxis: { categories: labels, tickAmount: 10, labels: { formatter: v => v+'%' } },
+      })).render();
+    },
+
+    async trainMl() {
+      this.ml.loading = true; this.ml.error = null; this.ml.result = null;
+      try {
+        this.ml.result = await this.api('/v1/ml/train', {
+          method: 'POST',
+          body: JSON.stringify({
+            ticker: this.ml.ticker, start: this.ml.start, end: this.ml.end,
+            n_estimators: +this.ml.n_estimators, max_depth: +this.ml.max_depth,
+            learning_rate: 0.05,
+          }),
+        });
+        this.$nextTick(() => this._renderMlChart());
+      } catch (e) { this.ml.error = e.message; }
+      this.ml.loading = false;
+    },
+
+    _renderMlChart() {
+      const el = document.querySelector('#mlChart'); if (!el || !this.ml.result) return;
+      el.innerHTML = '';
+      const entries = Object.entries(this.ml.result.top_features || {}).sort((a,b) => b[1] - a[1]);
+      const names  = entries.map(e => e[0]);
+      const vals   = entries.map(e => +e[1]);
+      new ApexCharts(el, this._baseChart({
+        series: [{ name: 'importance', data: vals }],
+        chart: { type: 'bar', height: 420, background: 'transparent', toolbar: { show: false }, foreColor: '#8B95AD' },
+        colors: ['#B794F4'],
+        plotOptions: { bar: { horizontal: true, borderRadius: 6, distributed: false } },
+        dataLabels: { enabled: true, formatter: v => v.toFixed(3), style: { colors: ['#F0F2F6'], fontFamily: 'JetBrains Mono' } },
+        xaxis: { categories: names, labels: { formatter: v => v.toFixed(3) } },
+      })).render();
+    },
+  };
+}
+</script>
+</body></html>
