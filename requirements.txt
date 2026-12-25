@@ -29,7 +29,7 @@ httpx>=0.27
 PyJWT>=2.8
 # Observability (optional but recommended)
 opentelemetry-api>=1.25
-opentelemetry-sdk>=1.25
+opentelemetry-sdk>=1.46.2
 opentelemetry-exporter-otlp-proto-http>=1.25
 opentelemetry-instrumentation-fastapi>=0.46b0
 # CLI extras (ws-tail needs websockets client)
